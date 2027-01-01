@@ -1,13 +1,11 @@
 import csv
 import io
 import json
-import os
 import re
 import xml.etree.ElementTree as ET
 import zipfile
-from datetime import datetime, timedelta
 from html.parser import HTMLParser
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
 import streamlit as st
 import streamlit.components.v1 as components
@@ -429,6 +427,10 @@ html = f"""
   table {{ width: 100%; border-collapse: collapse; font-size: 12.5px; }}
   th, td {{ padding: 9px 10px; border-bottom: 1px solid rgba(148,163,184,0.22); text-align: left; }}
   pre {{ white-space: pre-wrap; margin: 0; font-size: 13px; line-height: 1.5; }}
+  .voice-bar {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }}
+  .v-btn {{ padding: 7px 13px; border-radius: 9px; border: none; background: var(--accent); color: #fff; cursor: pointer; font-weight: 700; font-size: 12.5px; }}
+  .v-btn.sec {{ background: rgba(255,255,255,0.75); color: #0f172a; border: 1px solid rgba(148,163,184,0.5); }}
+  select.v-lang {{ padding: 7px 10px; border-radius: 9px; border: 1px solid rgba(148,163,184,0.5); background: rgba(255,255,255,0.85); color: #0f172a; font-weight: 600; }}
 </style>
 </head>
 <body>
@@ -443,24 +445,80 @@ html = f"""
     <div id="overview" class="section active page-enter"><div class="card"><h3>Overall Performance</h3><div id="t_all"></div></div></div>
     <div id="branch" class="section"><div class="card"><h3>Branch Wise</h3><div id="t_branch"></div></div></div>
     <div id="client" class="section"><div class="card"><h3>Client Wise</h3><div id="t_client"></div></div></div>
-    <div id="brief" class="section"><div class="card"><h3>Daily Ops Brief</h3><pre id="brief_box"></pre></div></div>
+    <div id="brief" class="section">
+      <div class="card">
+        <div class="voice-bar">
+          <h3 style="margin:0;margin-right:auto;">Daily Ops Brief</h3>
+          <select id="voiceLang" class="v-lang">
+            <option value="hi-IN">Hindi / Hinglish</option>
+            <option value="en-IN">English (India)</option>
+          </select>
+          <button class="v-btn" onclick="speakText(BRIEF)">🔊 Sunao</button>
+          <button class="v-btn sec" onclick="stopSpeak()">⏹ Roko</button>
+          <label style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer;">
+            <input type="checkbox" id="autoVoice" /> Tab par auto-speak
+          </label>
+        </div>
+        <pre id="brief_box"></pre>
+        <div id="voice_status" style="margin-top:8px;font-size:12px;color:var(--muted);"></div>
+      </div>
+    </div>
   </div>
 <script>
   const ROWS = {rows_json};
   const BRIEF = {brief_json};
+
+  function getActiveText() {{
+    const active = document.querySelector('.section.active');
+    if (!active) return BRIEF;
+    if (active.id === 'brief') return BRIEF;
+    const rows = Array.from(active.querySelectorAll('tbody tr')).slice(0, 5);
+    if (!rows.length) return 'No data uploaded yet.';
+    return rows.map(tr => Array.from(tr.cells).map(td => td.textContent.trim()).join(', ')).join('. ');
+  }}
+
+  function speakText(txt) {{
+    const status = document.getElementById('voice_status');
+    if (!('speechSynthesis' in window)) {{
+      status.textContent = 'Is browser mein voice synthesis support nahi hai.';
+      return;
+    }}
+    window.speechSynthesis.cancel();
+    const clean = String(txt || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    const utter = new SpeechSynthesisUtterance(clean);
+    utter.lang = document.getElementById('voiceLang')?.value || 'hi-IN';
+    utter.rate = 0.98;
+    utter.onstart = () => {{ status.textContent = 'Voice-over chal raha hai...'; }};
+    utter.onend = () => {{ status.textContent = 'Voice-over complete.'; }};
+    utter.onerror = () => {{ status.textContent = 'Voice play nahi ho saki (browser audio permission check karein).'; }};
+    window.speechSynthesis.speak(utter);
+  }}
+
+  function stopSpeak() {{
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    const status = document.getElementById('voice_status');
+    if (status) status.textContent = 'Voice-over stopped.';
+  }}
+
   function openTab(id, btn) {{
     document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     document.querySelectorAll('.section').forEach(s => s.classList.remove('active', 'page-enter'));
     const el = document.getElementById(id);
     el.classList.add('active'); void el.offsetWidth; el.classList.add('page-enter');
+    if (id === 'brief' && document.getElementById('autoVoice')?.checked) {{
+      speakText(BRIEF);
+    }}
   }}
+
   function renderRows() {{
     const el = document.getElementById('t_all');
     if (!ROWS.length) return el.innerHTML = 'No data uploaded';
     el.innerHTML = '<table><thead><tr><th>Vehicle</th><th>Client</th><th>Branch</th><th>Route</th><th>Late Hrs</th><th>Category</th></tr></thead><tbody>' +
       ROWS.slice(0,200).map(r => `<tr><td>${{r.vehicle}}</td><td>${{r.client}}</td><td>${{r.branch}}</td><td>${{r.route}}</td><td>${{r.late_hrs}}</td><td>${{r.category}}</td></tr>`).join('') + '</tbody></table>';
   }}
+
   function renderGroup(id, key) {{
     const el = document.getElementById(id);
     if (!ROWS.length) return el.innerHTML = 'No data uploaded';
@@ -469,6 +527,7 @@ html = f"""
     el.innerHTML = '<table><thead><tr><th>Name</th><th>Trips</th><th>Delayed</th></tr></thead><tbody>' +
       Object.entries(m).map(([k,v]) => `<tr><td>${{k}}</td><td>${{v.t}}</td><td>${{v.d}}</td></tr>`).join('') + '</tbody></table>';
   }}
+
   document.getElementById('brief_box').textContent = BRIEF;
   renderRows(); renderGroup('t_branch', 'branch'); renderGroup('t_client', 'client');
 </script>
